@@ -53,6 +53,8 @@ The following options are available for the CLI:
 | `-h, --help`                      | Print usage information and exit.                                                                                               |                     |
 <!-- editorconfig-checker-enable -->
 
+When using Git tags, at least one range endpoint must resolve to a tag. Use `--from-tag`, `--to-tag`, or `--for-tag`.
+
 ## 🧪 Testing
 
 The full suite of tests can be run using:

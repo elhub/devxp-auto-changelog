@@ -142,6 +142,9 @@ class AutoChangelog(private val jiraClient: JiraClient, private val githubClient
                     tags.firstOrNull { it.name == fromTagName } to tags.firstOrNull { it.name == toTagName }
                 }
 
+            require(from != null || to != null) {
+                "fromTag and toTag are both empty. Please specify at least one end of the range"
+            }
             maybeFromTag = from
             maybeToTag = to
             Logger.debug("Calculated tags: from: $from, to: $to")

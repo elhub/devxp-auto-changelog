@@ -2,9 +2,7 @@ package no.elhub.devxp.autochangelog
 
 import io.kotest.assertions.assertSoftly
 import io.kotest.core.spec.style.FunSpec
-import io.kotest.core.spec.style.Test
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldNot
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.HttpClient
@@ -17,6 +15,9 @@ import no.elhub.devxp.autochangelog.features.jira.JiraClient
 import no.elhub.devxp.autochangelog.features.jira.JiraIssue
 import picocli.CommandLine
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.nio.file.Path
 import java.time.Instant
 
 class AutoChangelogCliTest : FunSpec({
@@ -40,7 +41,11 @@ class AutoChangelogCliTest : FunSpec({
     }
 
     val cmd = CommandLine(AutoChangelog(mockJiraClient, mockGithubClient))
-    val outputChangelogFile = File("CHANGELOG.md")
+    val endTag = "v1.0.0"
+    val outputChangelogFile = File("CHANGELOG [-$endTag].md")
+
+    fun generateChangelog(workingDir: Path, vararg options: String): Int =
+        cmd.execute("--working-dir", workingDir.toString(), "--to-tag", endTag, *options)
 
     // Cleanup after tests
     afterEach {
@@ -58,9 +63,33 @@ class AutoChangelogCliTest : FunSpec({
     context("AutoChangelog application") {
         test("should fail when run in a non-git directory") {
             val nonGitDir = createNonGitDirectory()
-            val exitCode = cmd.execute("--working-dir", nonGitDir.toString())
+            val exitCode = generateChangelog(nonGitDir)
             exitCode shouldBe 1
             outputChangelogFile.exists() shouldBe false
+        }
+
+        test("should fail without writing a changelog when neither range endpoint resolves") {
+            val gitRepo = createRepositoryFromCommits(
+                "unresolved-range-repo",
+                listOf(TestCommit("README.md", "# Test Repository", "Initial commit", tags = listOf(endTag)))
+            )
+            val changelogName = gitRepo.resolve("CHANGELOG")
+            val changelogFile = File("$changelogName.md")
+
+            for (options in listOf(emptyList(), listOf("--from-tag", "missing-from", "--to-tag", "missing-to"))) {
+                val stderr = StringWriter()
+                val command = CommandLine(AutoChangelog(mockJiraClient, mockGithubClient)).setErr(PrintWriter(stderr))
+
+                command.execute(
+                    "--working-dir",
+                    gitRepo.toString(),
+                    "--changelog-name",
+                    changelogName.toString(),
+                    *options.toTypedArray()
+                ) shouldBe 1
+                stderr.toString() shouldContain "Please specify at least one end of the range"
+                changelogFile.exists() shouldBe false
+            }
         }
 
         test("should have a help option on -h") {
@@ -78,11 +107,12 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "Main.kt",
                     content = "fun main() { println(\"Hello, World!\") }",
                     message = "Add main function",
+                    tags = listOf(endTag)
                 )
 
             )
             val gitRepo = createRepositoryFromCommits("basic-git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString())
+            val exitCode = generateChangelog(gitRepo)
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
@@ -98,10 +128,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "Feature.kt",
                     content = "fun feature() { println(\"Feature!\") }",
                     message = "Implement feature TEST-123",
+                    tags = listOf(endTag)
                 )
             )
             val gitRepo = createRepositoryFromCommits("jira-git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString())
+            val exitCode = generateChangelog(gitRepo)
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
@@ -117,10 +148,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "NoJira.kt",
                     content = "fun noJira() { println(\"No JIRA!\") }",
                     message = "Implement no JIRA feature",
+                    tags = listOf(endTag)
                 )
             )
             val gitRepo = createRepositoryFromCommits("no-jira-git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString())
+            val exitCode = generateChangelog(gitRepo)
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
@@ -263,15 +295,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "CustomName.kt",
                     content = "fun customName() { println(\"Custom Name!\") }",
                     message = "Add custom name feature",
+                    tags = listOf(endTag)
                 )
             )
             val gitRepo = createRepositoryFromCommits("custom-name-git-repo", commits)
-            val exitCode = cmd.execute(
-                "--working-dir",
-                gitRepo.toString(),
-                "--changelog-name",
-                customName
-            )
+            val exitCode = generateChangelog(gitRepo, "--changelog-name", customName)
             exitCode shouldBe 0
             val customChangelogFile = File("$customName.md")
             try {
@@ -301,10 +329,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "README.md",
                     content = "# Just a readme",
                     message = "Add README",
+                    tags = listOf(endTag)
                 ),
             )
             val gitRepo = createRepositoryFromCommits("git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString(), "--group-by-commit")
+            val exitCode = generateChangelog(gitRepo, "--group-by-commit")
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
@@ -340,10 +369,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "InProgress.kt",
                     content = "fun inProgress() { println(\"In Progress Issue!\") }",
                     message = "Implement part of PROG-123",
+                    tags = listOf(endTag)
                 )
             )
             val gitRepo = createRepositoryFromCommits("status-git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString(), "--strikethrough-done-issues")
+            val exitCode = generateChangelog(gitRepo, "--strikethrough-done-issues")
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
@@ -373,10 +403,11 @@ class AutoChangelogCliTest : FunSpec({
                     fileName = "someFile.kt",
                     content = "fun someFun() { println(\"Something!\") }",
                     message = "Implement TDX-123",
+                    tags = listOf(endTag)
                 )
             )
             val gitRepo = createRepositoryFromCommits("pr-description-git-repo", commits)
-            val exitCode = cmd.execute("--working-dir", gitRepo.toString(), "--include-pr-description-issues")
+            val exitCode = generateChangelog(gitRepo, "--include-pr-description-issues")
             exitCode shouldBe 0
             outputChangelogFile.exists() shouldBe true
             val content = outputChangelogFile.readText()
